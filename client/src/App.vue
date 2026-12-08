@@ -1,42 +1,49 @@
 <template>
   <div class="app">
-    <header class="top-nav">
-      <div class="nav-container">
-        <div class="logo">
+    <!-- --sidebar-current-width drives the grid's first column (see styles) -->
+    <div class="app-shell" :style="{ '--sidebar-current-width': sidebarWidth }">
+      <AppSidebar
+        :items="navItems"
+        :open="menuOpen"
+        :collapsed="sidebarCollapsed"
+        :brand-mark="brandMark"
+        :toggle-label="sidebarCollapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')"
+        @close="menuOpen = false"
+        @toggle="toggleSidebar"
+      >
+        <template #brand>
           <h1>{{ t('nav.companyName') }}</h1>
           <span class="subtitle">{{ t('nav.subtitle') }}</span>
-        </div>
-        <nav class="nav-tabs">
-          <router-link to="/" :class="{ active: $route.path === '/' }">
-            {{ t('nav.overview') }}
-          </router-link>
-          <router-link to="/inventory" :class="{ active: $route.path === '/inventory' }">
-            {{ t('nav.inventory') }}
-          </router-link>
-          <router-link to="/orders" :class="{ active: $route.path === '/orders' }">
-            {{ t('nav.orders') }}
-          </router-link>
-          <router-link to="/spending" :class="{ active: $route.path === '/spending' }">
-            {{ t('nav.finance') }}
-          </router-link>
-          <router-link to="/demand" :class="{ active: $route.path === '/demand' }">
-            {{ t('nav.demandForecast') }}
-          </router-link>
-          <router-link to="/reports" :class="{ active: $route.path === '/reports' }">
-            Reports
-          </router-link>
-        </nav>
-        <LanguageSwitcher />
-        <ProfileMenu
-          @show-profile-details="showProfileDetails = true"
-          @show-tasks="showTasks = true"
-        />
+        </template>
+        <template #footer>
+          <LanguageSwitcher />
+          <ProfileMenu
+            @show-profile-details="showProfileDetails = true"
+            @show-tasks="showTasks = true"
+          />
+        </template>
+      </AppSidebar>
+
+      <div class="app-main">
+        <header class="app-header">
+          <button
+            class="menu-button"
+            type="button"
+            aria-label="Open navigation menu"
+            :aria-expanded="menuOpen"
+            @click="menuOpen = true"
+          >
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M3 5H17M3 10H17M3 15H17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <FilterBar />
+        </header>
+        <main class="app-content">
+          <router-view />
+        </main>
       </div>
-    </header>
-    <FilterBar />
-    <main class="main-content">
-      <router-view />
-    </main>
+    </div>
 
     <ProfileDetailsModal
       :is-open="showProfileDetails"
@@ -55,7 +62,8 @@
 </template>
 
 <script>
-import { ref, onMounted, computed } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount, computed } from 'vue'
+import { useRoute } from 'vue-router'
 import { api } from './api'
 import { useAuth } from './composables/useAuth'
 import { useI18n } from './composables/useI18n'
@@ -64,6 +72,7 @@ import ProfileMenu from './components/ProfileMenu.vue'
 import ProfileDetailsModal from './components/ProfileDetailsModal.vue'
 import TasksModal from './components/TasksModal.vue'
 import LanguageSwitcher from './components/LanguageSwitcher.vue'
+import AppSidebar from './components/AppSidebar.vue'
 
 export default {
   name: 'App',
@@ -72,7 +81,8 @@ export default {
     ProfileMenu,
     ProfileDetailsModal,
     TasksModal,
-    LanguageSwitcher
+    LanguageSwitcher,
+    AppSidebar
   },
   setup() {
     const { currentUser } = useAuth()
@@ -80,6 +90,72 @@ export default {
     const showProfileDetails = ref(false)
     const showTasks = ref(false)
     const apiTasks = ref([])
+    const route = useRoute()
+
+    // Mobile drawer state; closed automatically after any navigation
+    const menuOpen = ref(false)
+    watch(() => route.path, () => {
+      menuOpen.value = false
+    })
+
+    // Sidebar mode. A saved user choice wins; otherwise the rail is the
+    // default on tablet widths (769-1099px) and the full sidebar elsewhere.
+    const STORAGE_KEY = 'sidebar-collapsed'
+    const TABLET_QUERY = '(min-width: 769px) and (max-width: 1099px)'
+
+    // localStorage can throw (privacy mode, blocked storage), so guard every access
+    const readSavedCollapsed = () => {
+      try {
+        const saved = window.localStorage.getItem(STORAGE_KEY)
+        if (saved === 'true') return true
+        if (saved === 'false') return false
+      } catch (err) {
+        // ignore: fall back to the width-based default
+      }
+      return null
+    }
+
+    const savedCollapsed = ref(readSavedCollapsed())
+    const tabletQuery = typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia(TABLET_QUERY)
+      : null
+    const isTablet = ref(tabletQuery ? tabletQuery.matches : false)
+    const onTabletChange = (e) => {
+      isTablet.value = e.matches
+    }
+    onMounted(() => {
+      if (tabletQuery) tabletQuery.addEventListener('change', onTabletChange)
+    })
+    onBeforeUnmount(() => {
+      if (tabletQuery) tabletQuery.removeEventListener('change', onTabletChange)
+    })
+
+    const sidebarCollapsed = computed(() =>
+      savedCollapsed.value !== null ? savedCollapsed.value : isTablet.value
+    )
+    const sidebarWidth = computed(() =>
+      sidebarCollapsed.value ? 'var(--sidebar-rail-width)' : 'var(--sidebar-width)'
+    )
+    const brandMark = computed(() => t('nav.companyName').charAt(0))
+
+    const toggleSidebar = () => {
+      savedCollapsed.value = !sidebarCollapsed.value
+      try {
+        window.localStorage.setItem(STORAGE_KEY, String(savedCollapsed.value))
+      } catch (err) {
+        // ignore: choice still applies for this session
+      }
+    }
+
+    // Same six routes, in the same order, as the former top nav
+    const navItems = computed(() => [
+      { to: '/', label: t('nav.overview'), icon: 'dashboard' },
+      { to: '/inventory', label: t('nav.inventory'), icon: 'inventory' },
+      { to: '/orders', label: t('nav.orders'), icon: 'orders' },
+      { to: '/spending', label: t('nav.finance'), icon: 'spending' },
+      { to: '/demand', label: t('nav.demandForecast'), icon: 'demand' },
+      { to: '/reports', label: t('nav.reports'), icon: 'reports' }
+    ])
 
     // Merge mock tasks from currentUser with API tasks
     const tasks = computed(() => {
@@ -150,6 +226,12 @@ export default {
 
     return {
       t,
+      menuOpen,
+      navItems,
+      sidebarCollapsed,
+      sidebarWidth,
+      brandMark,
+      toggleSidebar,
       showProfileDetails,
       showTasks,
       tasks,
@@ -162,116 +244,62 @@ export default {
 </script>
 
 <style>
+/* Base reset, body, shell layout (.app-shell, .app-header, .app-content) and .card come from styles/tokens.css */
+/* Views rely on the zero-margin reset the old global styles provided */
 * {
   margin: 0;
   padding: 0;
-  box-sizing: border-box;
 }
 
-body {
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-  background: #f8fafc;
-  color: #1e293b;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+:root {
+  --sidebar-rail-width: 64px;
 }
 
 .app {
-  display: flex;
-  flex-direction: column;
   min-height: 100vh;
 }
 
-.top-nav {
-  background: #ffffff;
-  border-bottom: 1px solid #e2e8f0;
-  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
-  position: sticky;
-  top: 0;
-  z-index: 100;
+/* Column width follows --sidebar-current-width (set inline on .app-shell) and
+   animates when the sidebar collapses or expands. Declared here so it overrides
+   the fixed column in tokens.css. */
+.app-shell {
+  grid-template-columns: var(--sidebar-current-width, var(--sidebar-width)) minmax(0, 1fr);
+  transition: grid-template-columns var(--transition);
 }
 
-.nav-container {
-  max-width: 1600px;
-  margin: 0 auto;
-  display: flex;
+/* Mobile: sidebar is an off-canvas drawer, content takes the full width */
+@media (max-width: 768px) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.menu-button {
+  display: none;
   align-items: center;
-  padding: 0 2rem;
-  height: 70px;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  cursor: pointer;
 }
 
-.nav-container > .nav-tabs {
-  margin-left: auto;
-  margin-right: 1rem;
+.menu-button:hover {
+  background: var(--color-surface-muted);
 }
 
-.nav-container > .language-switcher {
-  margin-right: 1rem;
-}
-
-.logo {
-  display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-}
-
-.logo h1 {
-  font-size: 1.375rem;
-  font-weight: 700;
-  color: #0f172a;
-  letter-spacing: -0.025em;
-}
-
-.subtitle {
-  font-size: 0.813rem;
-  color: #64748b;
-  font-weight: 400;
-  padding-left: 0.75rem;
-  border-left: 1px solid #e2e8f0;
-}
-
-.nav-tabs {
-  display: flex;
-  gap: 0.25rem;
-}
-
-.nav-tabs a {
-  padding: 0.625rem 1.25rem;
-  color: #64748b;
-  text-decoration: none;
-  font-weight: 500;
-  font-size: 0.938rem;
-  border-radius: 6px;
-  transition: all 0.2s ease;
-  position: relative;
-}
-
-.nav-tabs a:hover {
-  color: #0f172a;
-  background: #f1f5f9;
-}
-
-.nav-tabs a.active {
-  color: #2563eb;
-  background: #eff6ff;
-}
-
-.nav-tabs a.active::after {
-  content: '';
-  position: absolute;
-  bottom: -1px;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: #2563eb;
-}
-
-.main-content {
-  flex: 1;
-  max-width: 1600px;
-  width: 100%;
-  margin: 0 auto;
-  padding: 1.5rem 2rem;
+/* Hamburger only below the mobile breakpoint, where the sidebar is a drawer */
+@media (max-width: 768px) {
+  .menu-button {
+    display: inline-flex;
+  }
+  .app-header {
+    padding: var(--space-2) var(--space-4);
+  }
 }
 
 .page-header {
@@ -281,13 +309,13 @@ body {
 .page-header h2 {
   font-size: 1.875rem;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--color-text);
   margin-bottom: 0.375rem;
   letter-spacing: -0.025em;
 }
 
 .page-header p {
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 0.938rem;
 }
 
@@ -299,10 +327,10 @@ body {
 }
 
 .stat-card {
-  background: white;
+  background: var(--color-surface);
   padding: 1.25rem;
-  border-radius: 10px;
-  border: 1px solid #e2e8f0;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
   transition: all 0.2s ease;
 }
 
@@ -312,7 +340,7 @@ body {
 }
 
 .stat-label {
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 0.875rem;
   font-weight: 600;
   text-transform: uppercase;
@@ -323,7 +351,7 @@ body {
 .stat-value {
   font-size: 2.25rem;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--color-text);
   letter-spacing: -0.025em;
 }
 
@@ -336,18 +364,18 @@ body {
 }
 
 .stat-card.danger .stat-value {
-  color: #dc2626;
+  color: var(--color-danger);
 }
 
 .stat-card.info .stat-value {
-  color: #2563eb;
+  color: var(--color-accent);
 }
 
 .card {
-  background: white;
-  border-radius: 10px;
+  background: var(--color-surface);
+  border-radius: var(--radius-lg);
   padding: 1.25rem;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--color-border);
   margin-bottom: 1.25rem;
 }
 
@@ -357,13 +385,13 @@ body {
   align-items: center;
   margin-bottom: 1rem;
   padding-bottom: 0.875rem;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .card-title {
   font-size: 1.125rem;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--color-text);
   letter-spacing: -0.025em;
 }
 
@@ -377,9 +405,9 @@ table {
 }
 
 thead {
-  background: #f8fafc;
-  border-top: 1px solid #e2e8f0;
-  border-bottom: 1px solid #e2e8f0;
+  background: var(--color-bg);
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
 }
 
 th {
@@ -394,7 +422,7 @@ th {
 
 td {
   padding: 0.5rem 0.75rem;
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--color-surface-muted);
   color: #334155;
   font-size: 0.875rem;
 }
@@ -404,7 +432,7 @@ tbody tr {
 }
 
 tbody tr:hover {
-  background: #f8fafc;
+  background: var(--color-bg);
 }
 
 .badge {
@@ -470,7 +498,7 @@ tbody tr:hover {
 .loading {
   text-align: center;
   padding: 3rem;
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 0.938rem;
 }
 
